@@ -1,0 +1,16 @@
+# Результат сборки — пересобирается build.ps1
+build/
+
+# Ключ подписи лаунчера: хранится рядом, но не в истории
+*.keystore
+*.keystore.pass
+
+# Личные скрипты для ПК, ключ Govee API и журнал
+pc/pc-to-tv.ps1
+pc/make-icon.ps1
+pc/govee.key
+pc/*.log
+
+# Настройки телевизоров: внутри ключ Govee
+settings/
+*.json
