@@ -288,6 +288,16 @@ public class MainActivity extends Activity {
         loadAvatar();
         root.addView(top);
 
+        TextView menuHint = new TextView(this);
+        menuHint.setText("Долгое нажатие ОК на ⚙\uFE0E — настройки лаунчера");
+        menuHint.setTextColor(0xFF8A8A8A);
+        menuHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        menuHint.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        menuHint.setMinimumHeight(dp(18));
+        mlp.topMargin = dp(4);
+        root.addView(menuHint, mlp);
+
         grid = new GridView(this);
         grid.setNumColumns(COLS);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
@@ -322,7 +332,7 @@ public class MainActivity extends Activity {
         });
         grid.setOnItemClickListener((parent, view, position, id) -> launch(apps.get(position)));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = dp(24);
+        glp.topMargin = dp(2); // вместе с подсказкой над сеткой — 24
         root.addView(grid, glp);
 
         hintView = new TextView(this);
