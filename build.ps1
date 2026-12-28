@@ -3,7 +3,8 @@
 # часть инструментов Android не любит кириллицу в путях.
 # Без launcher.keystore получается неподписанный APK: новый ключ сам не создаётся, иначе
 # обновить установленный лаунчер было бы нельзя. -TestKey — подписать отладочным ключом для эмулятора.
-param([switch]$TestKey)
+# -Usb — сборка для флешки: внутри ещё ByeByeDPI и фильтр рекламы VK из usb\apps (мастер «Настроить всё» ставит их сам).
+param([switch]$TestKey, [switch]$Usb)
 $ErrorActionPreference = "Stop"
 
 $link = Join-Path $env:TEMP "tvlauncher-build-link"
@@ -40,6 +41,11 @@ if ($LASTEXITCODE) { throw "d8" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open("$out\base.apk", "Update")
 [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$out\dex\classes.dex", "classes.dex") | Out-Null
+if ($Usb) {
+    foreach ($apk in "byedpi.apk", "vkfilter.apk") {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$proj\usb\apps\$apk", "assets/apps/$apk", "NoCompression") | Out-Null
+    }
+}
 $zip.Dispose()
 
 & "$bt\zipalign.exe" -p -f 4 "$out\base.apk" "$out\aligned.apk"
@@ -48,6 +54,7 @@ if ($LASTEXITCODE) { throw "zipalign" }
 $ks = "$proj\launcher.keystore"
 $name = "launcher.apk"; $pass = "file:$ks.pass"   # пароль — в launcher.keystore.pass рядом с ключом
 if ($TestKey) { $ks = "$env:USERPROFILE\.android\debug.keystore"; $name = "launcher-test.apk"; $pass = "pass:android" }
+if ($Usb) { $name = $name -replace "launcher", "launcher-usb" }
 if (-not (Test-Path $ks)) {
     Copy-Item "$out\aligned.apk" "$out\launcher-unsigned.apk"
     Write-Output "OK, без подписи (нет launcher.keystore): $PSScriptRoot\build\launcher-unsigned.apk"

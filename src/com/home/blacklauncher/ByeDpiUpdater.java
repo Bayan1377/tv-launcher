@@ -42,7 +42,7 @@ import java.util.Arrays;
 final class ByeDpiUpdater {
 
     static final String BYEDPI = "io.github.romanvht.byedpi";
-    private static final String LATEST = "https://api.github.com/repos/romanvht/ByeByeDPI/releases/latest";
+    static final String LATEST = "https://api.github.com/repos/romanvht/ByeByeDPI/releases/latest";
     private static final long CHECK_PERIOD_MS = 24 * 60 * 60 * 1000L;
 
     /** Живут до перезапуска процесса лаунчера — то есть до следующего включения телевизора. */
@@ -188,7 +188,7 @@ final class ByeDpiUpdater {
     }
 
     /** Файл под процессор устройства, иначе универсальный. */
-    private static String pickApk(JSONArray assets) throws Exception {
+    static String pickApk(JSONArray assets) throws Exception {
         String universal = null;
         for (String abi : Build.SUPPORTED_ABIS) {
             for (int i = 0; i < assets.length(); i++) {

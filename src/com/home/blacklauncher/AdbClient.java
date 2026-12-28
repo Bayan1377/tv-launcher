@@ -125,6 +125,11 @@ final class AdbClient implements Closeable {
         return new String(result.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    /** Сколько ждать ответа команды: установка программ молчит до самого конца. */
+    void setTimeout(int ms) throws IOException {
+        socket.setSoTimeout(ms);
+    }
+
     @Override
     public void close() {
         try {

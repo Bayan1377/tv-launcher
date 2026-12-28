@@ -162,7 +162,7 @@ final class LauncherUpdater {
         }).start();
     }
 
-    private static String sha256(File f) throws Exception {
+    static String sha256(File f) throws Exception {
         StringBuilder sb = new StringBuilder();
         for (byte b : MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(f.toPath()))) {
             sb.append(String.format("%02x", b));

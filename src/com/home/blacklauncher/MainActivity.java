@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
     private final ByeDpiUpdater updater = new ByeDpiUpdater(this);
     private final LauncherUpdater launcherUpdater = new LauncherUpdater(this);
     private final SetupFlow setup = new SetupFlow(this);
+    private final AutoSetup autoSetup = new AutoSetup(this, setup);
     /** Предлагали настройку в этом запуске — не повторяем на каждом возврате. */
     private static boolean setupOffered;
     private Drawable frameFocused;
@@ -212,18 +213,14 @@ public class MainActivity extends Activity {
         if (appsDirty) loadApps();
         updateInputsButton();
         ui.removeCallbacks(ensureKeyService);
+        autoSetup.onResume();
+        if (AutoSetup.isRunning()) return; // мастер сам включает службы и ставит программы
         ui.postDelayed(ensureKeyService, KEY_SERVICE_CHECK_MS);
-        if (!isDefaultHome()) {
+        if (!isDefaultHome() || autoSetup.interrupted()) {
             // Поставили с флешки и открыли как приложение — предлагаем настроить телевизор
             if (!setupOffered) {
                 setupOffered = true;
-                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Настроить этот телевизор?")
-                        .setMessage("Сейчас главный экран — стандартный. Чтобы «Домашний экран» открывался "
-                                + "по кнопке «Домой», нужна короткая настройка. Компьютер не нужен.")
-                        .setPositiveButton("Настроить", (d, w) -> setup.start())
-                        .setNegativeButton("Позже", null)
-                        .show();
+                autoSetup.offer();
             }
             return;
         }
@@ -835,7 +832,7 @@ public class MainActivity extends Activity {
                             break;
                         case 4: showAvatarDialog(); break;
                         case 5: showByeDpiModeDialog(byeDpiMode); break;
-                        case 6: setup.start(); break;
+                        case 6: autoSetup.offer(); break;
                         case 7: setup.revert(); break;
                         case 8: setup.openStockHomeSettings(); break;
                         case 9:

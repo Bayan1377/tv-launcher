@@ -54,8 +54,10 @@ final class SetupFlow {
             {"com.google.android.tvrecommendations", "Рекомендации Android TV"},
     };
     private static final String STOCK_HOME_ACTIVITY = "com.google.android.apps.tv.launcherx/.home.HomeActivity";
-    private static final int ADB_PORT = 5555;
-    private static final int WAIT_FOR_USER_MS = 90_000;
+    static final int ADB_PORT = 5555;
+    /** На домашнем TCL оставлено включённым — «Настроить всё» его тоже не трогает. */
+    static final String KEEP_IN_AUTO = "com.tcl.messagebox";
+    static final int WAIT_FOR_USER_MS = 90_000;
 
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -78,20 +80,30 @@ final class SetupFlow {
     void start() {
         if (!debuggingEnabled()) return;
         connectThen("Настройка этого телевизора", adb -> {
-            List<String[]> stock = new ArrayList<>();
-            for (String[] p : STOCK_HOME) if (isEnabled(adb, p[0])) stock.add(p);
-            List<String[]> ads = new ArrayList<>();
-            for (String[] p : ADS) if (isEnabled(adb, p[0])) ads.add(p);
-            // Автоустановщики «рекомендованных» приложений бывают и от Google, и от производителя
-            for (String line : adb.shell("pm list packages -e android.autoinstalls.config").split("\n")) {
-                String pkg = line.trim().replace("package:", "");
-                if (!pkg.isEmpty()) ads.add(new String[]{pkg, "Автоустановка «рекомендованных» приложений"});
-            }
+            List<String[]> stock = findStockHome(adb);
+            List<String[]> ads = findAds(adb);
             ui.post(() -> {
                 if (ads.isEmpty()) confirm(stock, new ArrayList<>());
                 else chooseAds(stock, ads);
             });
         });
+    }
+
+    List<String[]> findStockHome(AdbClient adb) throws Exception {
+        List<String[]> stock = new ArrayList<>();
+        for (String[] p : STOCK_HOME) if (isEnabled(adb, p[0])) stock.add(p);
+        return stock;
+    }
+
+    List<String[]> findAds(AdbClient adb) throws Exception {
+        List<String[]> ads = new ArrayList<>();
+        for (String[] p : ADS) if (isEnabled(adb, p[0])) ads.add(p);
+        // Автоустановщики «рекомендованных» приложений бывают и от Google, и от производителя
+        for (String line : adb.shell("pm list packages -e android.autoinstalls.config").split("\n")) {
+            String pkg = line.trim().replace("package:", "");
+            if (!pkg.isEmpty()) ads.add(new String[]{pkg, "Автоустановка «рекомендованных» приложений"});
+        }
+        return ads;
     }
 
     /** Найденная реклама с галочками: по умолчанию отмечено всё, лишнее можно снять. */
@@ -140,47 +152,77 @@ final class SetupFlow {
 
     private void apply(List<String> disable) {
         connectThen("Применяю…", adb -> {
-            String a11yBefore = adb.shell("settings get secure enabled_accessibility_services").trim();
-            String a11yOnBefore = adb.shell("settings get secure accessibility_enabled").trim();
-            // Повторная настройка дополняет копию, а не затирает: исходное состояние — из самой первой
-            JSONObject backup = readBackup();
-            if (backup == null) {
-                backup = new JSONObject();
-                backup.put("disabled", new JSONArray());
-                backup.put("a11y", a11yBefore);
-                backup.put("a11yOn", a11yOnBefore);
-            }
-            JSONArray all = backup.getJSONArray("disabled");
-            for (String p : disable) if (!all.toString().contains("\"" + p + "\"")) all.put(p);
-            writeBackup(backup);
-
-            String service = new ComponentName(activity, KeyService.class).flattenToString();
-            List<String> services = new ArrayList<>();
-            if (!"null".equals(a11yBefore) && !a11yBefore.isEmpty()) {
-                for (String s : a11yBefore.split(":")) if (!s.isEmpty() && !s.equals(service)) services.add(s);
-            }
-            services.add(service);
-
-            List<String> cmds = new ArrayList<>();
-            for (String p : disable) cmds.add("pm disable-user --user 0 " + p);
-            cmds.add("cmd package set-home-activity " + me() + "/.MainActivity");
-            // Журнал нужен только для автопереключения HDMI. На Android 13+ каждое чтение журнала
-            // спрашивает разрешение окном, поэтому там автопереключение не включаем.
-            if (Build.VERSION.SDK_INT < 33) cmds.add("pm grant " + me() + " android.permission.READ_LOGS");
-            cmds.add("pm grant " + me() + " android.permission.WRITE_SECURE_SETTINGS");
-            // Android 13+: служба специальных возможностей у приложения не из магазина — «ограниченная настройка»
-            if (Build.VERSION.SDK_INT >= 33) cmds.add("appops set " + me() + " ACCESS_RESTRICTED_SETTINGS allow");
-            cmds.add("settings put secure enabled_accessibility_services " + TextUtils.join(":", services));
-            cmds.add("settings put secure accessibility_enabled 1");
-            adb.shell(TextUtils.join(" ; ", cmds));
-
+            applyChanges(adb, disable, new ArrayList<>());
             ui.post(() -> new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("Готово")
                     .setMessage("«Домашний экран» стал главным. Нажмите «Домой» на пульте.\n\n"
                             + "Вернуть всё обратно: долгое нажатие на «Настройки» → «Вернуть как было».")
-                    .setPositiveButton("ОК", (d, w) -> goHome())
+                    .setPositiveButton("ОК", null)
+                    .setOnDismissListener(d -> finish())
                     .show());
         });
+    }
+
+    /**
+     * Последний шаг, когда итог уже прочитан: доступ к журналу. Android 12 при его выдаче и отзыве перезапускает
+     * программу. Журнал нужен только для автопереключения HDMI; на Android 13+ каждое его чтение спрашивает
+     * разрешение окном, поэтому там автопереключение не включаем.
+     */
+    void finish() {
+        goHome();
+        if (Build.VERSION.SDK_INT < 33 && !hasLogs()) quietly("pm grant " + me() + " android.permission.READ_LOGS");
+    }
+
+    private boolean hasLogs() {
+        return activity.checkSelfPermission("android.permission.READ_LOGS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void quietly(String command) {
+        new Thread(() -> {
+            try (AdbClient adb = AdbClient.connect(activity, "127.0.0.1", ADB_PORT, WAIT_FOR_USER_MS)) {
+                adb.shell(command);
+            } catch (Exception ignored) {
+                // Без журнала не работает только автопереключение HDMI
+            }
+        }).start();
+    }
+
+    /** Сохранить копию прежнего состояния, отключить лишнее, стать главным экраном и включить службы. */
+    void applyChanges(AdbClient adb, List<String> disable, List<String> extraServices) throws Exception {
+        String a11yBefore = adb.shell("settings get secure enabled_accessibility_services").trim();
+        String a11yOnBefore = adb.shell("settings get secure accessibility_enabled").trim();
+        // Повторная настройка дополняет копию, а не затирает: исходное состояние — из самой первой
+        JSONObject backup = readBackup();
+        if (backup == null) {
+            backup = new JSONObject();
+            backup.put("disabled", new JSONArray());
+            backup.put("a11y", a11yBefore);
+            backup.put("a11yOn", a11yOnBefore);
+        }
+        JSONArray all = backup.getJSONArray("disabled");
+        for (String p : disable) if (!all.toString().contains("\"" + p + "\"")) all.put(p);
+        writeBackup(backup);
+
+        String service = new ComponentName(activity, KeyService.class).flattenToString();
+        List<String> services = new ArrayList<>();
+        if (!"null".equals(a11yBefore) && !a11yBefore.isEmpty()) {
+            for (String s : a11yBefore.split(":")) if (!s.isEmpty() && !s.equals(service) && !extraServices.contains(s)) services.add(s);
+        }
+        services.addAll(extraServices);
+        services.add(service);
+
+        List<String> cmds = new ArrayList<>();
+        for (String p : disable) cmds.add("pm disable-user --user 0 " + p);
+        cmds.add("cmd package set-home-activity " + me() + "/.MainActivity");
+        cmds.add("pm grant " + me() + " android.permission.WRITE_SECURE_SETTINGS");
+        // Android 13+: служба специальных возможностей у приложения не из магазина — «ограниченная настройка»
+        if (Build.VERSION.SDK_INT >= 33) cmds.add("appops set " + me() + " ACCESS_RESTRICTED_SETTINGS allow");
+        // TCL иначе не даёт службе подняться после обновления лаунчера; на других устройствах команда не сработает
+        cmds.add("appops set " + me() + " APP_AUTO_START allow");
+        cmds.add("settings put secure enabled_accessibility_services " + TextUtils.join(":", services));
+        cmds.add("settings put secure accessibility_enabled 1");
+        adb.shell(TextUtils.join(" ; ", cmds));
     }
 
     // ---------- Вернуть как было ----------
@@ -210,11 +252,12 @@ final class SetupFlow {
                     cmds.add("null".equals(on) ? "settings delete secure accessibility_enabled"
                             : "settings put secure accessibility_enabled " + on);
                     cmds.add("settings delete secure always_on_vpn_app");
-                    cmds.add("pm revoke " + me() + " android.permission.READ_LOGS");
                     cmds.add("pm revoke " + me() + " android.permission.WRITE_SECURE_SETTINGS");
                     adb.shell(TextUtils.join(" ; ", cmds));
                     backupFile().delete();
-                    ui.post(() -> message("Готово", "Стандартный экран включён. Нажмите «Домой» на пульте."));
+                    ui.post(() -> message("Готово", "Стандартный экран включён. Нажмите «Домой» на пульте.", () -> {
+                        if (hasLogs()) quietly("pm revoke " + me() + " android.permission.READ_LOGS");
+                    }));
                 }))
                 .setNegativeButton("Отмена", null)
                 .show();
@@ -281,24 +324,28 @@ final class SetupFlow {
     /** Отладка выключена — объяснить, как включить, и открыть нужный раздел настроек. */
     private boolean debuggingEnabled() {
         if (Settings.Global.getInt(activity.getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1) return true;
-        message("Нужна «Отладка по USB»",
-                "1. Настройки → Система → Об устройстве → 7 раз нажмите «Сборка ОС Android TV».\n"
-                        + "2. Настройки → Система → Для разработчиков → включите «Отладка по USB».\n"
-                        + "3. Вернитесь сюда и запустите настройку снова.",
-                () -> activity.startActivity(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        explainDebugging("3. Вернитесь сюда и запустите настройку снова.");
         return false;
     }
 
+    void explainDebugging(String lastStep) {
+        message("Нужна «Отладка по USB»",
+                "1. Настройки → Система → Об устройстве → 7 раз нажмите «Сборка ОС Android TV».\n"
+                        + "2. Настройки → Система → Для разработчиков → включите «Отладка по USB».\n"
+                        + lastStep,
+                () -> activity.startActivity(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+    }
+
     /** Установлен и включён. pm ищет по подстроке, поэтому сверяем строки целиком. */
-    private boolean isEnabled(AdbClient adb, String pkg) throws Exception {
+    boolean isEnabled(AdbClient adb, String pkg) throws Exception {
         for (String line : adb.shell("pm list packages -e " + pkg).split("\n")) {
             if (line.trim().equals("package:" + pkg)) return true;
         }
         return false;
     }
 
-    private void goHome() {
+    void goHome() {
         activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
