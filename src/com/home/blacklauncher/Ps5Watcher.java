@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.function.IntPredicate;
 
@@ -28,6 +29,8 @@ final class Ps5Watcher {
     private static final int PS5_DISCOVERY_PORT = 9302;
     private static final long POLL_MS = 4000;
     private static final String ON = "on", STANDBY = "standby", OFF = "off";
+    /** Вопрос не ушёл: про саму PS5 это ничего не говорит. */
+    private static final String NO_NETWORK = "no network";
 
     private final Context context;
     private final IntPredicate switchTv;
@@ -62,6 +65,7 @@ final class Ps5Watcher {
             }
             if (p != null && p.getInt(P_PS5_PORT, 0) > 0 && interactive) {
                 String state = query(p);
+                if (NO_NETWORK.equals(state)) state = OFF;
                 if (!state.equals(lastRaw)) {
                     GoveeSwitch.event("PS5 answers: " + state);
                     lastRaw = state;
@@ -102,11 +106,34 @@ final class Ps5Watcher {
             p.edit().putString(P_PS5_HOST, resp.getAddress().getHostAddress()).apply();
             if (text.startsWith("HTTP/1.1 200")) return ON;
             if (text.startsWith("HTTP/1.1 620")) return STANDBY;
-        } catch (Exception noAnswer) {
+        } catch (SocketTimeoutException noAnswer) {
             // Адрес PS5 мог смениться — в следующий раз ищем широковещательно
             if (!"255.255.255.255".equals(host)) p.edit().remove(P_PS5_HOST).apply();
+        } catch (Exception notSent) {
+            // Адрес мог остаться от другой сети — тоже ищем заново
+            if (!"255.255.255.255".equals(host)) p.edit().remove(P_PS5_HOST).apply();
+            return NO_NETWORK;
         }
         return OFF;
+    }
+
+    /**
+     * Включена ли PS5 прямо сейчас — для приставки, которая сама за PS5 не следит. Блокирующий.
+     * Ответ может потеряться, поэтому «выключена» — только после трёх вопросов без ответа. Пока после сна
+     * нет сети, это не ответ: ждём её до минуты.
+     */
+    boolean isOnNow() {
+        long deadline = SystemClock.elapsedRealtime() + 60_000;
+        for (int unanswered = 0; unanswered < 3 && SystemClock.elapsedRealtime() < deadline; ) {
+            SharedPreferences p = prefs();
+            if (p == null) return false;
+            String state = query(p);
+            if (ON.equals(state)) return true;
+            if (STANDBY.equals(state)) return false;
+            if (NO_NETWORK.equals(state)) SystemClock.sleep(1000);
+            else unanswered++;
+        }
+        return false;
     }
 
     private SharedPreferences prefs() {

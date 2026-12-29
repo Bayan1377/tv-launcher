@@ -16,6 +16,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 /**
  * Govee AI Sync Box (H6604) сам входы HDMI не переключает. Когда приставка просыпается,
@@ -37,10 +38,17 @@ final class GoveeSwitch {
     private static final int ATTEMPTS = 12;
     private static final long RETRY_MS = 5000;
 
-    /** Переключить Govee на вход этого устройства (приставки), если это включено. Блокирующий — вызывать в фоне. */
-    static void switchToBox(Context c) {
+    /** Переключить Govee на вход этого устройства (приставки), если это включено. Блокирующий. true — переключили. */
+    static boolean switchToBox(Context c, BooleanSupplier stillWanted) {
         SharedPreferences p = prefs(c);
-        if (p != null) switchTo(c, p.getInt(P_PORT, 0));
+        return p != null && switchTo(c, p.getInt(P_PORT, 0), stillWanted);
+    }
+
+    /** Есть что переключать: Govee настроен на вход этого устройства. */
+    static boolean boxReady(Context c) {
+        SharedPreferences p = prefs(c);
+        int port = p == null ? 0 : p.getInt(P_PORT, 0);
+        return port >= 1 && port <= 4 && p.getBoolean(P_ON, false) && !p.getString(P_KEY, "").isEmpty();
     }
 
     /** Свой журнал последних событий: системный журнал TCL переполнен и быстро их вытесняет. */
@@ -67,17 +75,23 @@ final class GoveeSwitch {
 
     /** Переключить Govee на вход port (1–4). Блокирующий — вызывать в фоне. */
     static void switchTo(Context c, int port) {
+        switchTo(c, port, () -> true);
+    }
+
+    /** То же, но перед каждой попыткой спрашиваем, нужно ли ещё: попытки могут растянуться на минуту. */
+    private static boolean switchTo(Context c, int port, BooleanSupplier stillWanted) {
         SharedPreferences p = prefs(c);
-        if (p == null) return;
+        if (p == null) return false;
         String key = p.getString(P_KEY, "");
-        if (!p.getBoolean(P_ON, false) || key.isEmpty() || port < 1 || port > 4) return;
+        if (!p.getBoolean(P_ON, false) || key.isEmpty() || port < 1 || port > 4) return false;
         // Сразу после пробуждения сети может ещё не быть — несколько попыток
         for (int i = 0; i < ATTEMPTS; i++) {
+            if (!stillWanted.getAsBoolean()) return false;
             try {
                 String device = p.getString(P_DEVICE, ""), sku = p.getString(P_SKU, "");
                 if (device.isEmpty()) {
                     String[] found = findSyncBox(key);
-                    if (found == null) return;
+                    if (found == null) return false;
                     sku = found[0];
                     device = found[1];
                     p.edit().putString(P_SKU, sku).putString(P_DEVICE, device).apply();
@@ -93,12 +107,13 @@ final class GoveeSwitch {
                                         .put("value", port)));
                 JSONObject r = new JSONObject(request(key, "/device/control", body.toString()));
                 event("Govee HDMI " + port + " -> " + r.optInt("code") + " " + r.optString("msg"));
-                if (r.optInt("code") == 200) return;
+                if (r.optInt("code") == 200) return true;
             } catch (Exception e) {
                 event("Govee HDMI " + port + " attempt " + (i + 1) + " failed: " + e);
             }
             SystemClock.sleep(RETRY_MS);
         }
+        return false;
     }
 
     /** Первое устройство Govee с выбором входа HDMI: {sku, device}. */

@@ -56,6 +56,8 @@ public class KeyService extends AccessibilityService {
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            goveeWaitsForKey = false;
+            wakeNo++;
             try {
                 startActivity(new Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_HOME)
@@ -66,26 +68,51 @@ public class KeyService extends AccessibilityService {
         }
     };
 
-    /** Приставка проснулась — переключить Govee на её вход (если настроено). */
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            new Thread(() -> GoveeSwitch.switchToBox(KeyService.this), "govee").start();
+            claimGovee();
         }
     };
+
+    /** Экран включился, но Govee ещё не наш: ждём ответа про PS5 или кнопку на пульте. */
+    private volatile boolean goveeWaitsForKey;
+    /** Меняется при включении и выключении экрана: запоздавшая попытка не должна ничего переключать. */
+    private volatile int wakeNo;
+
+    /**
+     * Приставка проснулась — переключить Govee на её вход (если настроено). Проснуться она может и сама,
+     * поэтому у включённой PS5 экран не отбираем, пока на пульте приставки не нажмут любую кнопку.
+     */
+    private void claimGovee() {
+        if (!GoveeSwitch.boxReady(this)) return;
+        int wake = ++wakeNo;
+        goveeWaitsForKey = true;
+        new Thread(() -> {
+            if (GoveeSwitch.switchToBox(this, () -> mayTakeGovee(wake)) && wake == wakeNo) goveeWaitsForKey = false;
+        }, "govee").start();
+    }
+
+    private boolean mayTakeGovee(int wake) {
+        boolean ps5On = ps5.isOnNow();
+        if (wake != wakeNo || !goveeWaitsForKey) return false;
+        GoveeSwitch.event(ps5On ? "Woke up, PS5 is on: Govee stays until a key" : "Woke up, PS5 is not on");
+        return !ps5On;
+    }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         connected = true;
         instance = this;
+        running = true;
+        ps5 = new Ps5Watcher(this, this::switchTvToHdmi);
         registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
         // Включили после полного выключения — тоже переключаем Govee (но не при обновлении лаунчера)
         if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS) {
-            new Thread(() -> GoveeSwitch.switchToBox(this), "govee").start();
+            claimGovee();
         }
-        running = true;
         // На Android 13+ каждое чтение журнала система подтверждает окном — там автопереключение не запускаем
         if (android.os.Build.VERSION.SDK_INT < 33) {
             cecWatcher = new Thread(this::watchCec, "cec-watcher");
@@ -93,7 +120,6 @@ public class KeyService extends AccessibilityService {
         }
         // Создаём всегда: ByeDPI могут поставить или переустановить позже, контроллер проверяет это сам
         byeDpi = new ByeDpiController(this);
-        ps5 = new Ps5Watcher(this, this::switchTvToHdmi);
         ps5.start();
     }
 
@@ -121,6 +147,12 @@ public class KeyService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (goveeWaitsForKey && event.getAction() == KeyEvent.ACTION_DOWN) {
+            GoveeSwitch.event("Key " + KeyEvent.keyCodeToString(event.getKeyCode()) + ": Govee to this box");
+            goveeWaitsForKey = false;
+            int wake = wakeNo;
+            new Thread(() -> GoveeSwitch.switchToBox(this, () -> wake == wakeNo), "govee").start();
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_NOTIFICATION) return false;
         if (event.getAction() == KeyEvent.ACTION_UP) {
             try {
