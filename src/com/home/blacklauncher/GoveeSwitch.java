@@ -20,8 +20,8 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Govee AI Sync Box (H6604) сам входы HDMI не переключает. Когда приставка просыпается,
- * просим его через официальный Govee API переключиться на её вход — телевизор при этом
- * сам переходит на HDMI Govee по HDMI-CEC.
+ * просим его через официальный Govee API переключиться на её вход. Телевизор на HDMI Govee
+ * переводит {@link TvSignal}.
  * Ключ API хранится только в настройках лаунчера на этом устройстве.
  */
 final class GoveeSwitch {
@@ -42,6 +42,11 @@ final class GoveeSwitch {
     static boolean switchToBox(Context c, BooleanSupplier stillWanted) {
         SharedPreferences p = prefs(c);
         return p != null && switchTo(c, p.getInt(P_PORT, 0), stillWanted);
+    }
+
+    /** Настройки доступны: сразу после полного включения устройства они ещё закрыты. */
+    static boolean settingsOpen(Context c) {
+        return prefs(c) != null;
     }
 
     /** Есть что переключать: Govee настроен на вход этого устройства. */

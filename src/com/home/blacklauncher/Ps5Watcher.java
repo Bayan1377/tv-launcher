@@ -42,6 +42,20 @@ final class Ps5Watcher {
         this.switchTv = switchTv;
     }
 
+    /** Это телевизор, за которым стоит Govee с PS5 (а не приставка). */
+    static boolean isTv(Context c) {
+        try {
+            return c.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).getInt(P_PS5_PORT, 0) > 0;
+        } catch (IllegalStateException storageLocked) {
+            return false;
+        }
+    }
+
+    /** Вход телевизора, к которому подключён Govee. */
+    static int tvPort(SharedPreferences p) {
+        return p.getInt(P_PS5_TV_PORT, 3);
+    }
+
     void start() {
         running = true;
         new Thread(this::loop, "ps5-watcher").start();
@@ -80,8 +94,8 @@ final class Ps5Watcher {
                     GoveeSwitch.event("PS5 " + last + " -> " + state);
                     p.edit().putString(P_PS5_LAST, state).apply();
                     if (ON.equals(state)) {
-                        GoveeSwitch.event("TV -> HDMI " + p.getInt(P_PS5_TV_PORT, 3) + ": "
-                                + switchTv.test(p.getInt(P_PS5_TV_PORT, 3)));
+                        GoveeSwitch.event("TV -> HDMI " + tvPort(p) + ": "
+                                + switchTv.test(tvPort(p)));
                         GoveeSwitch.switchTo(context, p.getInt(P_PS5_PORT, 0));
                     }
                 }
